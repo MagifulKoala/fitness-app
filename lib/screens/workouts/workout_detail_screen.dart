@@ -182,9 +182,9 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
                 ),
                 title: Text(ex.name),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () {
+                onTap: () async {
                   final repos = AppRepositories.of(context);
-                  Navigator.push(
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => ExerciseDetailScreen(
@@ -195,6 +195,9 @@ class _WorkoutDetailScreenState extends State<WorkoutDetailScreen> {
                       ),
                     ),
                   );
+                  // The exercise may have been edited (name, sets, links…);
+                  // reload so reopening it doesn't show a stale copy.
+                  if (mounted) await _loadExercises();
                 },
               ),
             ),

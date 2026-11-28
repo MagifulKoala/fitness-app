@@ -158,7 +158,7 @@ instead, since screenshotting a mirror window is lossy.
 ## Testing
 
 ```bash
-flutter test                         # everything: 97 tests, ~2 s, no device needed
+flutter test                         # everything: 98 tests, ~2 s, no device needed
 flutter test test/repositories_test.dart
 ```
 
@@ -174,6 +174,7 @@ flutter test test/repositories_test.dart
 | `test/exercise_stats_test.dart` | per-workout stats: `WorkoutFilter`, filter options, stats, starting sets, set formatting; `ExerciseStatsCard` widget |
 | `test/plan_schedule_test.dart` | `planScheduleByDay` grouping, rest days, deleted workouts |
 | `test/bottom_action_bar_test.dart` | Save bar stays above 0 / gesture / 3-button nav bar heights |
+| `test/workout_detail_screen_test.dart` | reopening an exercise from a workout shows edits made to it (no stale copy) |
 
 Database tests run on desktop SQLite via `sqflite_common_ffi`. `test/helpers/test_db.dart`
 points `DatabaseHelper` at a fresh in-memory database per test
@@ -491,6 +492,10 @@ File-based data exchange via `ShareService` (`lib/services/share_service.dart`):
 - **Import workout plan**: picks a `.json` file, deduplicates exercises by name (case-insensitive), always creates new Workout and WorkoutPlan objects with fresh UUIDs.
 
 ## Recent Changes
+
+- **Stale exercise after edit (fix)**: `WorkoutDetailScreen` loaded its exercises once and passed that
+  copy to `ExerciseDetailScreen`, so an edit vanished when the exercise was reopened from the same
+  workout. It now reloads its exercises when the exercise screen is popped.
 
 - **Per-workout exercise stats** (schema v5): logs remember their workout. Stats card on the exercise
   screen, workout-aware log sheet (starts from last time in that workout), workout filter + column on
