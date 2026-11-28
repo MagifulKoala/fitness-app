@@ -201,6 +201,38 @@ List<ExerciseLog> recentLogs(List<ExerciseLog> logs, WorkoutFilter filter) {
   return [for (final (_, l) in matching) l];
 }
 
+/// One calendar month of logs on the progress screen.
+class LogMonth {
+  /// First day of the month.
+  final DateTime month;
+
+  /// Newest first.
+  final List<ExerciseLog> logs;
+
+  const LogMonth(this.month, this.logs);
+}
+
+/// [logs] (any order) grouped by calendar month: newest month first, newest
+/// log first within each month.
+List<LogMonth> logsByMonth(List<ExerciseLog> logs) {
+  final months = <LogMonth>[];
+  for (final l in recentLogs(logs, WorkoutFilter.all)) {
+    final m = DateTime(l.date.year, l.date.month);
+    if (months.isEmpty || months.last.month != m) {
+      months.add(LogMonth(m, []));
+    }
+    months.last.logs.add(l);
+  }
+  return months;
+}
+
+/// `3 sets · 35 reps` (`1 set · 1 rep` when singular).
+String setsAndReps(List<SetChild> sets) {
+  final reps = sets.fold(0, (sum, s) => sum + s.reps);
+  return '${sets.length} set${sets.length == 1 ? '' : 's'} · '
+      '$reps rep${reps == 1 ? '' : 's'}';
+}
+
 /// One set for the last-session card: `8 × 60 kg`, or `12 reps` for
 /// bodyweight (weight 0).
 String formatSet(SetChild s) => s.weight == 0

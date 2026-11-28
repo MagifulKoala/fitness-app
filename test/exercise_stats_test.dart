@@ -209,6 +209,39 @@ void main() {
     });
   });
 
+  group('logsByMonth', () {
+    test('newest month first, newest log first within a month', () {
+      final months = logsByMonth(_logs);
+      expect(months.map((m) => m.month), [
+        DateTime(2026, 5),
+        DateTime(2026, 4),
+        DateTime(2026, 3),
+        DateTime(2026, 2),
+        DateTime(2026, 1),
+      ]);
+      final logs = [
+        _log('a', DateTime(2026, 6, 1), [_set(5, 50)]),
+        _log('c', DateTime(2026, 6, 20), [_set(5, 50)]),
+        _log('b', DateTime(2026, 7, 2), [_set(5, 50)]),
+        _log('d', DateTime(2025, 6, 9), [_set(5, 50)]),
+      ];
+      final grouped = logsByMonth(logs);
+      expect(grouped.map((m) => m.logs.map((l) => l.id).toList()), [
+        ['b'],
+        ['c', 'a'],
+        ['d'],
+      ], reason: 'June 2025 is not merged into June 2026');
+      expect(logsByMonth(const []), isEmpty);
+    });
+  });
+
+  test('setsAndReps totals and singulars', () {
+    expect(setsAndReps([_set(13, 56), _set(13, 56), _set(9, 56)]),
+        '3 sets · 35 reps');
+    expect(setsAndReps([_set(1, 100)]), '1 set · 1 rep');
+    expect(setsAndReps(const []), '0 sets · 0 reps');
+  });
+
   test('formatSet: weighted, decimal, lbs, bodyweight', () {
     expect(formatSet(_set(8, 60)), '8 × 60 kg');
     expect(formatSet(_set(6, 62.5)), '6 × 62.5 kg');

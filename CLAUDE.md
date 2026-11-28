@@ -158,7 +158,7 @@ instead, since screenshotting a mirror window is lossy.
 ## Testing
 
 ```bash
-flutter test                         # everything: 104 tests, ~2 s, no device needed
+flutter test                         # everything: 110 tests, ~2 s, no device needed
 flutter test test/repositories_test.dart
 ```
 
@@ -167,13 +167,14 @@ flutter test test/repositories_test.dart
 | `test/models_test.dart` | `toMap`/`fromMap` round-trips, volume / avg weight |
 | `test/chart_filter_test.dart` | calendar windows, granularity, period keys, dots |
 | `test/axis_scale_test.dart` | chart y-axis scaling and tick labels |
-| `test/aggregation_test.dart` | log / measurement aggregation per granularity |
+| `test/aggregation_test.dart` | measurement aggregation per granularity |
 | `test/repositories_test.dart` | every repository against a real in-memory SQLite DB; exercise alternatives (symmetry, non-transitivity, cascades); v3→v5 and v4→v5 upgrades of a real DB file; workout reorder; log workout tags survive update and workout delete |
 | `test/sample_data_test.dart` | sample data loads, is consistent and contains its edge cases |
 | `test/progress_line_chart_test.dart` | chart widget renders 1–2 series and toggles |
-| `test/exercise_stats_test.dart` | per-workout stats: `WorkoutFilter`, filter options, stats, starting sets, set formatting, `recentLogs`, `relativeDay`; `LastSessionCard` and `ExerciseHistoryList` widgets |
+| `test/exercise_stats_test.dart` | per-workout stats: `WorkoutFilter`, filter options, stats, starting sets, set formatting, `recentLogs`, `relativeDay`, `logsByMonth`, `setsAndReps`; `LastSessionCard` and `ExerciseHistoryList` widgets |
 | `test/plan_schedule_test.dart` | `planScheduleByDay` grouping, rest days, deleted workouts |
 | `test/bottom_action_bar_test.dart` | Save bar stays above 0 / gesture / 3-button nav bar heights |
+| `test/exercise_progress_screen_test.dart` | `LogCard`, `PeriodSpanStrip`, `ExerciseLogDetailSheet`; the screen on in-memory SQLite: workout filter, empty period, delete from the sheet |
 | `test/workout_detail_screen_test.dart` | reopening an exercise from a workout shows edits made to it (no stale copy) |
 
 Database tests run on desktop SQLite via `sqflite_common_ffi`. `test/helpers/test_db.dart`
@@ -220,7 +221,9 @@ lib/
                                AxisScale (pure y-axis scaling used by ProgressLineChart),
                                BottomActionBar (Save button pinned above the system nav bar),
                                LastSessionCard + ExerciseHistoryList (top of the exercise screen),
-                               ExerciseLogEditSheet (edit/delete one log; progress screen + exercise history)
+                               ExerciseLogEditSheet (edit/delete one log; progress screen + exercise history),
+                               ExerciseLogDetailSheet (read-only session view → Edit/Delete),
+                               LogCard + PeriodSpanStrip (exercise progress list)
 test/                       ← unit + widget tests (see Testing); helpers/test_db.dart = in-memory DB
 ```
 
@@ -471,16 +474,20 @@ Commit locally; the user pushes. Don't push unless asked.
 
 ### Progress tab
 - **Exercises sub-tab**: searchable list of all exercises (filters by name and alias) → `ExerciseProgressScreen`.
-  - Line chart with Avg Weight and Volume series; tapping a dot opens a log detail panel (edit/delete).
-  - **Dual y-axes**: each visible series is scaled independently (`AxisScale.fit`) and plotted normalized to 0..1. The first visible series labels the left axis and the second the right, each tinted in its line colour. Every scale has exactly 4 round-valued intervals, so the gridlines line up and labels never collide. Large values are abbreviated (`40k`).
-  - Time filter bar: Day / Week / Month / Year / All / Custom. Filter windows are **calendar-aligned** (Week = Mon–Sun of current week, Month = 1st–last day of current month, Year = Jan 1–Dec 31). Granularity auto-adjusts for any filter with 2+ data points (raw → daily → weekly → monthly). `All` uses adaptive granularity based on the actual data span.
-  - X-axis labels are granularity-aware: monthly view shows "MMM", weekly shows "W1 Jan", other views show "dd/MM".
-  - When only one aggregated point exists, the dot is always shown.
-  - Data table (Weight and Volume sub-tabs) shows raw individual log entries within the selected window, with edit/delete per row.
-  - **Workout filter** (dropdown above the time filter): All workouts, each workout the exercise was logged
-    in (most recent first, deleted ones marked), No workout. Combines with the time filter. Default All,
-    or the `initialWorkoutFilter` passed by *See progress*. The table has a Workout column, the dot detail
-    panel shows the workout, and the edit sheet can re-tag a log (e.g. old untagged ones).
+  - **Log cards, no chart** (mockup: [canvas](https://claude.ai/artifact/2uwRkFc8kCanwwQjYe7bCP#page-progress)).
+    One number per session can't show how sets changed (3 × 12 → 13/13/9 at the same weight), and any
+    computed trend (1RM, top set, volume) assumes a training goal, so the screen shows raw sessions only.
+  - Top: **Workout** dropdown (All workouts, each workout the exercise was logged in, most recent first,
+    deleted ones marked, No workout; default All or the `initialWorkoutFilter` from *See all in Progress*)
+    and the **period** chips Day / Week / Month / Year / All / Custom (calendar-aligned; Custom has
+    From/To pickers).
+  - `PeriodSpanStrip`: first → last session in the period, raw sets, "N sessions in this period
+    [· K workouts]" (untagged logs don't count as a workout). Dates outside this year show the year.
+  - Sessions grouped by month (`logsByMonth`, newest first; other years' headers show the year). `LogCard`:
+    day + weekday, `formatSets`, "[Push · ]3 sets · 35 reps" (workout name only under All workouts).
+  - Tap a card → `ExerciseLogDetailSheet` (workout + how long ago, full date, one large row per set, totals
+    with volume, notes; Delete with confirm, Edit → `ExerciseLogEditSheet`, which can re-tag the workout).
+  - Empty period: "No Push sessions in this period" + when the last one was.
 - **Body sub-tab**: searchable list of all measurements (filters by name) → `MeasurementProgressScreen`.
   - Same filter bar, calendar-aligned windows, adaptive granularity, and axis labels as the exercise screen.
   - Single-series line chart; table shows raw entries within the selected window with edit/delete.
@@ -502,6 +509,10 @@ File-based data exchange via `ShareService` (`lib/services/share_service.dart`):
 - **Import workout plan**: picks a `.json` file, deduplicates exercises by name (case-insensitive), always creates new Workout and WorkoutPlan objects with fresh UUIDs.
 
 ## Recent Changes
+
+- **Exercise progress: log cards instead of a chart.** The Graph/Table tabs, the Avg Weight/Volume chart
+  and `aggregateLogs` are gone from `ExerciseProgressScreen`; it is now a list of session cards grouped by
+  month with a first → last strip, and a detail sheet per session. Measurement progress keeps its chart.
 
 - **Exercise screen: last session first.** The big *Current Template* block is gone; a `LastSessionCard`
   (last session, set by set, large type) and `ExerciseHistoryList` (4 earlier sessions) replace the old

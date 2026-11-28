@@ -1,4 +1,3 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../app_repositories.dart';
@@ -9,34 +8,13 @@ import '../../models/workout.dart';
 import '../../repositories/exercise_log_repository.dart';
 import '../../repositories/workout_repository.dart';
 import '../../widgets/chart_filter_bar.dart';
-import '../../widgets/exercise_log_edit_sheet.dart';
-import '../../widgets/progress_line_chart.dart';
+import '../../widgets/exercise_log_detail_sheet.dart';
+import '../../widgets/log_card.dart';
 
-// Aggregate exercise logs into (date, avgWeight, volume) points.
-// In raw mode returns one point per log; otherwise collapses by period.
-@visibleForTesting
-List<({DateTime date, double avgWeight, double volume})> aggregateLogs(
-    List<ExerciseLog> logs, ChartGranularity granularity) {
-  if (granularity == ChartGranularity.raw) {
-    return logs
-        .map((l) => (date: l.date, avgWeight: l.avgWeight, volume: l.volume))
-        .toList();
-  }
-  final groups = <String, List<ExerciseLog>>{};
-  for (final entry in logs) {
-    groups.putIfAbsent(periodKey(entry.date, granularity), () => []).add(entry);
-  }
-  final sortedKeys = groups.keys.toList()..sort();
-  return sortedKeys.map((key) {
-    final g = groups[key]!;
-    return (
-      date: g.first.date,
-      avgWeight: g.fold(0.0, (s, l) => s + l.avgWeight) / g.length,
-      volume: g.fold(0.0, (s, l) => s + l.volume),
-    );
-  }).toList();
-}
-
+/// One exercise's history as log cards: workout + period filters, the first
+/// and last session in the period, then every session grouped by month. Tap a
+/// card for its detail sheet. No chart on purpose: one number per session
+/// can't show how the sets changed (3 × 12 → 13/13/9 at the same weight).
 class ExerciseProgressScreen extends StatefulWidget {
   final Exercise exercise;
   final ExerciseLogRepository logRepo;
@@ -110,74 +88,155 @@ class _ExerciseProgressScreenState extends State<ExerciseProgressScreen> {
     }).toList();
   }
 
+  void _openLog(ExerciseLog log) {
+    showExerciseLogDetailSheet(
+      context,
+      log: log,
+      workoutsById: _workoutsById,
+      logRepo: widget.logRepo,
+      onChanged: _load,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filteredLogs = _filteredLogs;
-    final ChartGranularity granularity;
-    final bool dots;
-    if (filteredLogs.length >= 2) {
-      granularity = adaptiveGranularity(filteredLogs.first.date, filteredLogs.last.date);
-      dots = filteredLogs.last.date.difference(filteredLogs.first.date).inDays <= 60;
-    } else {
-      granularity = granularityFor(_filter, _customFrom, _customTo);
-      dots = showDots(_filter, _customFrom, _customTo);
-    }
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.exercise.name)),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: EdgeInsets.only(
+                  bottom: 24 + MediaQuery.paddingOf(context).bottom),
+              children: [
+                if (_logs.isNotEmpty) _buildWorkoutDropdown(),
+                ChartFilterBar(
+                  selected: _filter,
+                  customFrom: _customFrom,
+                  customTo: _customTo,
+                  onFilterChanged: (f) => setState(() => _filter = f),
+                  onFromChanged: (d) => setState(() => _customFrom = d),
+                  onToChanged: (d) => setState(() => _customTo = d),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _buildLogList(),
+                ),
+              ],
+            ),
+    );
+  }
 
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.exercise.name),
-          bottom: const TabBar(
-            tabs: [Tab(text: 'Graph'), Tab(text: 'Table')],
-          ),
+  Widget _buildLogList() {
+    final theme = Theme.of(context);
+    if (_logs.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 48),
+        child: Center(
+          child: Text('No logs yet. Log this exercise to see it here.',
+              style: theme.textTheme.bodyMedium),
         ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : Column(
-                children: [
-                  if (_logs.isNotEmpty) _buildWorkoutDropdown(),
-                  ChartFilterBar(
-                    selected: _filter,
-                    customFrom: _customFrom,
-                    customTo: _customTo,
-                    onFilterChanged: (f) => setState(() => _filter = f),
-                    onFromChanged: (d) => setState(() => _customFrom = d),
-                    onToChanged: (d) => setState(() => _customTo = d),
+      );
+    }
+    final logs = _filteredLogs;
+    if (logs.isEmpty) return _buildEmptyPeriod();
+
+    final newestFirst = recentLogs(logs, WorkoutFilter.all);
+    final showWorkout = _workoutFilter.isAll;
+    // Real workouts only: untagged logs are not a workout.
+    final workouts = {
+      for (final l in logs)
+        if (l.workoutId != null) l.workoutId,
+    };
+    final caption = '${logs.length} session${logs.length == 1 ? '' : 's'}'
+        ' in this period'
+        '${showWorkout && workouts.length > 1 ? ' · ${workouts.length} workouts' : ''}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        PeriodSpanStrip(
+          first: newestFirst.last,
+          last: newestFirst.first,
+          caption: caption,
+        ),
+        for (final m in logsByMonth(logs)) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    DateFormat(m.month.year == DateTime.now().year
+                            ? 'MMMM'
+                            : 'MMMM yyyy')
+                        .format(m.month),
+                    style: theme.textTheme.titleSmall,
                   ),
-                  Expanded(
-                    child: _logs.isEmpty
-                        ? const Center(child: Text('No logs yet.'))
-                        : filteredLogs.isEmpty
-                            ? const Center(
-                                child: Text('No data in this period.'))
-                            : TabBarView(
-                                children: [
-                                  _GraphView(
-                                    logs: filteredLogs,
-                                    granularity: granularity,
-                                    showDots: dots,
-                                    logRepo: widget.logRepo,
-                                    onChanged: _load,
-                                    filter: _filter,
-                                    workoutFilter: _workoutFilter,
-                                    workoutLabel: _workoutLabel,
-                                    workoutsById: _workoutsById,
-                                  ),
-                                  _TableView(
-                                    logs: filteredLogs,
-                                    logRepo: widget.logRepo,
-                                    onChanged: _load,
-                                    workoutLabel: _workoutLabel,
-                                    workoutsById: _workoutsById,
-                                  ),
-                                ],
-                              ),
-                  ),
-                  // Keep the chart / table clear of the system nav bar.
-                  SizedBox(height: MediaQuery.paddingOf(context).bottom),
-                ],
-              ),
+                ),
+                Text(
+                  '${m.logs.length} session${m.logs.length == 1 ? '' : 's'}',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          for (final (i, l) in m.logs.indexed) ...[
+            if (i > 0) const SizedBox(height: 8),
+            LogCard(
+              log: l,
+              workoutName:
+                  showWorkout ? (_workoutLabel(l) ?? 'No workout') : null,
+              onTap: () => _openLog(l),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  /// No session in the selected period: say so, point at the last session in
+  /// this workout (if any) and suggest a longer period.
+  Widget _buildEmptyPeriod() {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final f = _workoutFilter;
+    final name = f.isAll
+        ? null
+        : f.workoutId == null
+            ? 'untagged'
+            : _workoutsById[f.workoutId]?.name ?? 'workout';
+    final inWorkout = recentLogs(_logs, f);
+    final last = inWorkout.isEmpty ? null : inWorkout.first;
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.calendar_today_outlined, size: 32, color: muted),
+          const SizedBox(height: 8),
+          Text(
+            name == null
+                ? 'No sessions in this period'
+                : 'No $name sessions in this period',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            last == null
+                ? 'Try another workout.'
+                : 'Last one was ${DateFormat('EEE d MMM').format(last.date)}. '
+                    'Try a longer period.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+          ),
+        ],
       ),
     );
   }
@@ -220,332 +279,6 @@ class _ExerciseProgressScreenState extends State<ExerciseProgressScreen> {
         onChanged: (f) {
           if (f != null) setState(() => _workoutFilter = f);
         },
-      ),
-    );
-  }
-}
-
-// ── Graph ────────────────────────────────────────────────────────────────────
-
-class _GraphView extends StatefulWidget {
-  final List<ExerciseLog> logs;
-  final ChartGranularity granularity;
-  final bool showDots;
-  final ExerciseLogRepository logRepo;
-  final VoidCallback onChanged;
-  final ChartFilter filter;
-  final WorkoutFilter workoutFilter;
-  final String? Function(ExerciseLog) workoutLabel;
-  final Map<String, Workout> workoutsById;
-
-  const _GraphView({
-    required this.logs,
-    required this.granularity,
-    required this.showDots,
-    required this.logRepo,
-    required this.onChanged,
-    required this.filter,
-    required this.workoutFilter,
-    required this.workoutLabel,
-    required this.workoutsById,
-  });
-
-  @override
-  State<_GraphView> createState() => _GraphViewState();
-}
-
-class _GraphViewState extends State<_GraphView> {
-  ExerciseLog? _selectedLog;
-
-  @override
-  void didUpdateWidget(_GraphView old) {
-    super.didUpdateWidget(old);
-    if (old.granularity != widget.granularity ||
-        old.filter != widget.filter ||
-        old.workoutFilter != widget.workoutFilter) {
-      _selectedLog = null;
-    }
-  }
-
-  void _onSpotTouched(int index) {
-    final log =
-        index >= 0 && index < widget.logs.length ? widget.logs[index] : null;
-    setState(() =>
-        _selectedLog = (_selectedLog?.id == log?.id) ? null : log);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final points = aggregateLogs(widget.logs, widget.granularity);
-    final weightSpots = points
-        .asMap()
-        .entries
-        .map((e) => FlSpot(e.key.toDouble(), e.value.avgWeight))
-        .toList();
-    final volumeSpots = points
-        .asMap()
-        .entries
-        .map((e) => FlSpot(e.key.toDouble(), e.value.volume))
-        .toList();
-    final dates = points.map((p) => p.date).toList();
-    if (points.isEmpty) {
-      return const Center(child: Text('No data in this period.'));
-    }
-
-    final isRaw = widget.granularity == ChartGranularity.raw;
-    final showDots = points.length == 1 ? true : widget.showDots;
-
-    return SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ProgressLineChart(
-              series: [
-                ChartSeries(
-                    label: 'Avg Weight',
-                    spots: weightSpots,
-                    color: Colors.blue),
-                ChartSeries(
-                    label: 'Volume',
-                    spots: volumeSpots,
-                    color: Colors.orange),
-              ],
-              dates: dates,
-              showDots: showDots,
-              onSpotTouched: isRaw ? _onSpotTouched : null,
-              granularity: widget.granularity,
-            ),
-            if (_selectedLog != null && isRaw) ...[
-              const SizedBox(height: 16),
-              _LogDetailPanel(
-                log: _selectedLog!,
-                workoutName: widget.workoutLabel(_selectedLog!),
-                workoutsById: widget.workoutsById,
-                logRepo: widget.logRepo,
-                onClose: () => setState(() => _selectedLog = null),
-                onChanged: () {
-                  setState(() => _selectedLog = null);
-                  widget.onChanged();
-                },
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Log detail panel ─────────────────────────────────────────────────────────
-
-class _LogDetailPanel extends StatelessWidget {
-  final ExerciseLog log;
-  final String? workoutName;
-  final Map<String, Workout> workoutsById;
-  final ExerciseLogRepository logRepo;
-  final VoidCallback onClose;
-  final VoidCallback onChanged;
-
-  const _LogDetailPanel({
-    required this.log,
-    required this.workoutName,
-    required this.workoutsById,
-    required this.logRepo,
-    required this.onClose,
-    required this.onChanged,
-  });
-
-  void _openEdit(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => ExerciseLogEditSheet(
-        log: log,
-        workoutsById: workoutsById,
-        logRepo: logRepo,
-        onSaved: onChanged,
-        onDeleted: onChanged,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      elevation: 2,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  DateFormat('dd/MM/yyyy').format(log.date),
-                  style: theme.textTheme.titleMedium,
-                ),
-                Row(
-                  children: [
-                    TextButton.icon(
-                      icon: const Icon(Icons.edit, size: 16),
-                      label: const Text('Edit'),
-                      onPressed: () => _openEdit(context),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: onClose,
-                      tooltip: 'Close',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            Text(workoutName ?? 'No workout',
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: theme.colorScheme.primary)),
-            if (log.notes != null && log.notes!.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(log.notes!, style: theme.textTheme.bodySmall),
-            ],
-            const SizedBox(height: 8),
-            ...log.sets.asMap().entries.map((e) {
-              final s = e.value;
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Text(
-                  'Set ${e.key + 1}: ${s.reps} reps × ${s.weight} ${s.unit}',
-                  style: theme.textTheme.bodyMedium,
-                ),
-              );
-            }),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Table ────────────────────────────────────────────────────────────────────
-
-class _TableView extends StatelessWidget {
-  final List<ExerciseLog> logs;
-  final ExerciseLogRepository logRepo;
-  final VoidCallback onChanged;
-  final String? Function(ExerciseLog) workoutLabel;
-  final Map<String, Workout> workoutsById;
-
-  const _TableView({
-    required this.logs,
-    required this.logRepo,
-    required this.onChanged,
-    required this.workoutLabel,
-    required this.workoutsById,
-  });
-
-  static const _workoutHeader = DataColumn(
-      label: Text('Workout', style: TextStyle(fontWeight: FontWeight.bold)));
-
-  DataCell _workoutCell(ExerciseLog l) =>
-      DataCell(Text(workoutLabel(l) ?? '-'));
-
-  void _openEdit(BuildContext context, ExerciseLog log) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => ExerciseLogEditSheet(
-        log: log,
-        workoutsById: workoutsById,
-        logRepo: logRepo,
-        onSaved: onChanged,
-        onDeleted: onChanged,
-      ),
-    );
-  }
-
-  Widget _buildTable(
-      BuildContext context, List<DataColumn> columns, List<DataRow> rows) {
-    return SingleChildScrollView(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(columnSpacing: 24, columns: columns, rows: rows),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reversed = logs.reversed.toList();
-    return DefaultTabController(
-      length: 2,
-      child: Column(
-        children: [
-          const TabBar(tabs: [Tab(text: 'Weight'), Tab(text: 'Volume')]),
-          Expanded(
-            child: TabBarView(
-              children: [
-                _buildTable(
-                  context,
-                  [
-                    const DataColumn(
-                        label: Text('Avg Weight',
-                            style: TextStyle(fontWeight: FontWeight.bold))),
-                    const DataColumn(
-                        label: Text('Unit',
-                            style: TextStyle(fontWeight: FontWeight.bold))),
-                    const DataColumn(
-                        label: Text('Date',
-                            style: TextStyle(fontWeight: FontWeight.bold))),
-                    _workoutHeader,
-                    const DataColumn(label: SizedBox.shrink()),
-                  ],
-                  reversed
-                      .map((l) => DataRow(cells: [
-                            DataCell(Text(l.avgWeight.toStringAsFixed(2))),
-                            DataCell(Text(
-                                l.sets.isNotEmpty ? l.sets.first.unit : '-')),
-                            DataCell(
-                                Text(DateFormat('dd/MM/yy').format(l.date))),
-                            _workoutCell(l),
-                            DataCell(IconButton(
-                              icon: const Icon(Icons.edit, size: 18),
-                              onPressed: () => _openEdit(context, l),
-                            )),
-                          ]))
-                      .toList(),
-                ),
-                _buildTable(
-                  context,
-                  [
-                    const DataColumn(
-                        label: Text('Volume',
-                            style: TextStyle(fontWeight: FontWeight.bold))),
-                    const DataColumn(
-                        label: Text('Date',
-                            style: TextStyle(fontWeight: FontWeight.bold))),
-                    _workoutHeader,
-                    const DataColumn(label: SizedBox.shrink()),
-                  ],
-                  reversed
-                      .map((l) => DataRow(cells: [
-                            DataCell(Text(l.volume.toStringAsFixed(2))),
-                            DataCell(
-                                Text(DateFormat('dd/MM/yy').format(l.date))),
-                            _workoutCell(l),
-                            DataCell(IconButton(
-                              icon: const Icon(Icons.edit, size: 18),
-                              onPressed: () => _openEdit(context, l),
-                            )),
-                          ]))
-                      .toList(),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
