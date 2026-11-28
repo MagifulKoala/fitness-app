@@ -188,6 +188,43 @@ List<SetChild> startingSets(
   ];
 }
 
+/// Logs matching [filter], newest first. Logs on the same date keep their
+/// input order.
+List<ExerciseLog> recentLogs(List<ExerciseLog> logs, WorkoutFilter filter) {
+  final matching = [
+    for (final (i, l) in logs.indexed)
+      if (filter.matches(l)) (i, l),
+  ]..sort((a, b) {
+      final byDate = b.$2.date.compareTo(a.$2.date);
+      return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+    });
+  return [for (final (_, l) in matching) l];
+}
+
+/// One set for the last-session card: `8 × 60 kg`, or `12 reps` for
+/// bodyweight (weight 0).
+String formatSet(SetChild s) => s.weight == 0
+    ? '${s.reps} reps'
+    : '${s.reps} × ${formatWeight(s.weight)} ${s.unit}';
+
+/// How long ago [date] was, in calendar days relative to [now]:
+/// `today`, `yesterday`, `4 days ago`, `3 weeks ago`, `2 months ago`,
+/// `1 year ago`. A future date reads `in 3 days`.
+String relativeDay(DateTime date, DateTime now) {
+  final d = DateTime(now.year, now.month, now.day)
+      .difference(DateTime(date.year, date.month, date.day))
+      .inDays;
+  String plural(int n, String unit) => '$n $unit${n == 1 ? '' : 's'}';
+  if (d == 0) return 'today';
+  if (d == 1) return 'yesterday';
+  if (d == -1) return 'tomorrow';
+  if (d < 0) return 'in ${plural(-d, 'day')}';
+  if (d < 14) return '${plural(d, 'day')} ago';
+  if (d < 60) return '${plural(d ~/ 7, 'week')} ago';
+  if (d < 365) return '${plural(d ~/ 30, 'month')} ago';
+  return '${plural(d ~/ 365, 'year')} ago';
+}
+
 /// `72.5`, `70` (no trailing `.0`).
 String formatWeight(double w) =>
     w == w.roundToDouble() ? w.toInt().toString() : w.toString();

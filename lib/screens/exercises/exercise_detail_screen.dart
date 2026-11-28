@@ -12,7 +12,9 @@ import '../../models/workout.dart';
 import '../../repositories/exercise_log_repository.dart';
 import '../../repositories/exercise_repository.dart';
 import '../../widgets/date_picker_field.dart';
-import '../../widgets/exercise_stats_card.dart';
+import '../../widgets/exercise_history_list.dart';
+import '../../widgets/exercise_log_edit_sheet.dart';
+import '../../widgets/last_session_card.dart';
 import '../../widgets/set_row_widget.dart';
 import '../progress/exercise_progress_screen.dart';
 import 'alternatives_picker_screen.dart';
@@ -38,6 +40,9 @@ class ExerciseDetailScreen extends StatefulWidget {
 }
 
 class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
+  /// Earlier sessions listed under the last one (5 in all).
+  static const historyLength = 4;
+
   final _uuid = const Uuid();
   late Exercise _exercise;
   List<Exercise> _alternatives = [];
@@ -99,6 +104,17 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
     );
     // Logs may have been edited or deleted there.
     await _loadStats();
+  }
+
+  /// Opens one log (from the last-session card or History) for editing.
+  void _openLog(ExerciseLog log) {
+    showExerciseLogEditSheet(
+      context,
+      log: log,
+      workoutsById: _workoutsById,
+      logRepo: AppRepositories.of(context).exerciseLogRepo,
+      onChanged: _loadStats,
+    );
   }
 
   Future<void> _loadAlternatives() async {
@@ -369,6 +385,17 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
   Widget build(BuildContext context) {
     // We need the logRepo — it's passed via AppRepositories inherited widget
     final repos = AppRepositories.of(context);
+    final theme = Theme.of(context);
+    // Section labels below the history: small and quiet.
+    final label = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final w = widget.workout;
+    // Sessions after the one in the LastSessionCard.
+    final history = recentLogs(
+            _logs, w == null ? WorkoutFilter.all : WorkoutFilter.workout(w.id))
+        .skip(1)
+        .take(historyLength)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -394,29 +421,32 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
       ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-            16, 16, 16, 88 + MediaQuery.paddingOf(context).bottom),
+            16, 8, 16, 88 + MediaQuery.paddingOf(context).bottom),
         children: [
-          ExerciseStatsCard(
+          LastSessionCard(
             logs: _logs,
             workout: widget.workout,
             workoutsById: _workoutsById,
-            onSeeProgress: _openProgress,
+            startingSets: _exercise.setTemplate.sets,
+            onTapLog: _openLog,
           ),
-          const SizedBox(height: 16),
-          if (_exercise.aliases.isNotEmpty) ...[
-            Text('Aliases',
-                style: Theme.of(context).textTheme.labelLarge),
-            Text(_exercise.aliases.join(', ')),
-            const SizedBox(height: 12),
-          ],
+          if (history.isNotEmpty)
+            ExerciseHistoryList(
+              logs: history,
+              showWorkout: widget.workout == null,
+              workoutsById: _workoutsById,
+              onTapLog: _openLog,
+              onSeeAll: _openProgress,
+            ),
+          const Divider(height: 33),
           if (_exercise.notes != null && _exercise.notes!.isNotEmpty) ...[
-            Text('Notes', style: Theme.of(context).textTheme.labelLarge),
+            Text('Notes', style: label),
+            const SizedBox(height: 2),
             Text(_exercise.notes!),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
           ],
           if (_exercise.links.isNotEmpty) ...[
-            Text('Links', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 4),
+            Text('Links', style: label),
             ..._exercise.links.map((l) => ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -433,34 +463,11 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
                   trailing: const Icon(Icons.open_in_new, size: 16),
                   onTap: () => _launchUrl(context, l.url),
                 )),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
           ],
-          Text('Current Template',
-              style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          ..._exercise.setTemplate.sets.asMap().entries.map((e) {
-            final s = e.value;
-            return ListTile(
-              dense: true,
-              leading: Text('Set ${e.key + 1}',
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-              title: Text('${s.reps} reps × ${s.weight} ${s.unit}'),
-            );
-          }),
-          if (_exercise.setTemplate.sets.isEmpty)
-            const Text('No sets defined yet.'),
-          const SizedBox(height: 8),
-          Text(
-            'Volume: ${_exercise.setTemplate.volume.toStringAsFixed(1)} (adimensional)',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 24),
           Row(
             children: [
-              Expanded(
-                child: Text('Alternatives',
-                    style: Theme.of(context).textTheme.titleMedium),
-              ),
+              Expanded(child: Text('Alternatives', style: label)),
               TextButton.icon(
                 icon: Icon(_alternatives.isEmpty ? Icons.add : Icons.edit,
                     size: 18),
@@ -505,6 +512,12 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
                   onTap: () => _openAlternative(alt),
                 ),
               ),
+          ],
+          if (_exercise.aliases.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('Aliases', style: label),
+            const SizedBox(height: 2),
+            Text(_exercise.aliases.join(', ')),
           ],
         ],
       ),

@@ -6,7 +6,8 @@ import 'package:workout_app/models/exercise_log.dart';
 import 'package:workout_app/models/set_child.dart';
 import 'package:workout_app/models/set_template.dart';
 import 'package:workout_app/models/workout.dart';
-import 'package:workout_app/widgets/exercise_stats_card.dart';
+import 'package:workout_app/widgets/exercise_history_list.dart';
+import 'package:workout_app/widgets/last_session_card.dart';
 
 SetChild _set(int reps, double weight, [String unit = 'kg']) =>
     SetChild(id: 's$reps-$weight', reps: reps, weight: weight, unit: unit);
@@ -188,70 +189,160 @@ void main() {
     });
   });
 
-  group('ExerciseStatsCard', () {
+  group('recentLogs', () {
+    test('matching logs, newest first', () {
+      expect(recentLogs(_logs, WorkoutFilter.all).map((l) => l.id),
+          ['p2', 'r1', 'p1', 'u1', 'old']);
+      expect(recentLogs(_logs, const WorkoutFilter.workout('push'))
+          .map((l) => l.id), ['p2', 'p1']);
+      expect(recentLogs(_logs, WorkoutFilter.none).map((l) => l.id), ['old']);
+      expect(recentLogs(const [], WorkoutFilter.all), isEmpty);
+    });
+
+    test('two logs on one day keep their order', () {
+      final day = DateTime(2026, 6, 1);
+      final logs = [
+        _log('a', day, [_set(5, 50)]),
+        _log('b', day, [_set(5, 55)]),
+      ];
+      expect(recentLogs(logs, WorkoutFilter.all).map((l) => l.id), ['a', 'b']);
+    });
+  });
+
+  test('formatSet: weighted, decimal, lbs, bodyweight', () {
+    expect(formatSet(_set(8, 60)), '8 × 60 kg');
+    expect(formatSet(_set(6, 62.5)), '6 × 62.5 kg');
+    expect(formatSet(_set(5, 135, 'lbs')), '5 × 135 lbs');
+    expect(formatSet(_set(12, 0)), '12 reps');
+  });
+
+  test('relativeDay counts calendar days', () {
+    final now = DateTime(2026, 11, 28, 8);
+    expect(relativeDay(DateTime(2026, 11, 28, 23), now), 'today');
+    expect(relativeDay(DateTime(2026, 11, 27, 23), now), 'yesterday');
+    expect(relativeDay(DateTime(2026, 11, 24), now), '4 days ago');
+    expect(relativeDay(DateTime(2026, 11, 14), now), '2 weeks ago');
+    expect(relativeDay(DateTime(2026, 9, 1), now), '2 months ago');
+    expect(relativeDay(DateTime(2025, 11, 1), now), '1 year ago');
+    expect(relativeDay(DateTime(2026, 11, 29), now), 'tomorrow');
+    expect(relativeDay(DateTime(2026, 12, 1), now), 'in 3 days');
+  });
+
+  group('LastSessionCard', () {
+    final now = DateTime(2026, 5, 5);
     Future<void> pump(WidgetTester tester, Widget card) => tester.pumpWidget(
           MaterialApp(home: Scaffold(body: SingleChildScrollView(child: card))),
         );
 
-    testWidgets('in a workout: only that workout', (tester) async {
+    testWidgets('in a workout: its last session, set by set', (tester) async {
+      ExerciseLog? tapped;
       await pump(
         tester,
-        ExerciseStatsCard(
+        LastSessionCard(
           logs: _logs,
           workout: _push,
           workoutsById: _workouts,
-          onSeeProgress: () {},
+          onTapLog: (l) => tapped = l,
+          now: now,
         ),
       );
-      expect(find.text('IN PUSH'), findsOneWidget);
-      expect(find.text('3 × 10 @ 25 kg'), findsOneWidget);
-      expect(find.text('25 kg'), findsOneWidget);
-      expect(find.text('2 times'), findsOneWidget);
-      expect(find.text('See progress'), findsOneWidget);
+      expect(find.text('LAST TIME · IN PUSH'), findsOneWidget);
+      expect(find.text('Fri 1 May · 4 days ago'), findsOneWidget);
+      expect(find.text('Set 3'), findsOneWidget);
+      expect(find.text('10 × 25 kg'), findsNWidgets(3));
+      expect(find.text('Best 10 × 25 kg · 2 times logged'), findsOneWidget);
+      await tester.tap(find.text('Set 1'));
+      expect(tapped?.id, 'p2');
     });
 
-    testWidgets('all workouts names where each value came from',
+    testWidgets('all workouts names where the values came from',
         (tester) async {
       await pump(
         tester,
-        ExerciseStatsCard(logs: _logs, workout: null, workoutsById: _workouts),
+        LastSessionCard(
+            logs: _logs, workout: null, workoutsById: _workouts, now: now),
       );
-      expect(find.text('ALL WORKOUTS'), findsOneWidget);
-      expect(find.text('01/05/26 · Push'), findsOneWidget);
-      expect(find.text('80 kg · Upper'), findsOneWidget);
-      expect(find.text('5 times'), findsOneWidget);
-      expect(find.text('See progress'), findsNothing, reason: 'no callback');
+      expect(find.text('LAST TIME · ALL WORKOUTS'), findsOneWidget);
+      expect(find.text('Fri 1 May · 4 days ago · Push'), findsOneWidget);
+      expect(find.text('Best 10 × 80 kg in Upper · 5 times logged'),
+          findsOneWidget);
     });
 
-    testWidgets('first time in a workout shows a hint', (tester) async {
+    testWidgets('first time in a workout shows the last session elsewhere',
+        (tester) async {
       const legs = Workout(id: 'legs', name: 'Legs', exerciseIds: ['e']);
       await pump(
         tester,
-        ExerciseStatsCard(
+        LastSessionCard(
           logs: _logs,
           workout: legs,
           workoutsById: {..._workouts, 'legs': legs},
+          now: now,
         ),
       );
-      expect(find.text('No logs in Legs yet.'), findsOneWidget);
-      expect(
-        find.text('Last done in Push (01/05/26): 3 × 10 @ 25 kg'),
-        findsOneWidget,
-      );
+      expect(find.text('No logs in Legs yet'), findsOneWidget);
+      expect(find.text('Last time in Push · Fri 1 May · 4 days ago'),
+          findsOneWidget);
+      expect(find.text('10 × 25 kg'), findsNWidgets(3));
     });
 
-    testWidgets('never logged', (tester) async {
+    testWidgets('never logged shows the starting sets', (tester) async {
       await pump(
         tester,
-        ExerciseStatsCard(
+        LastSessionCard(
           logs: const [],
           workout: null,
           workoutsById: _workouts,
-          onSeeProgress: () {},
+          startingSets: [_set(8, 60), _set(8, 60)],
+          now: now,
         ),
       );
-      expect(find.text('Not logged yet.'), findsOneWidget);
-      expect(find.text('See progress'), findsNothing);
+      expect(find.text('Not logged yet'), findsOneWidget);
+      expect(find.text('Starts from: 2 × 8 @ 60 kg'), findsOneWidget);
+    });
+
+    testWidgets('more than 6 sets collapse into "+N more"', (tester) async {
+      final big = _log('big', DateTime(2026, 5, 4),
+          [for (var r = 1; r <= 8; r++) _set(r, 10)]);
+      await pump(
+        tester,
+        LastSessionCard(
+            logs: [big], workout: null, workoutsById: _workouts, now: now),
+      );
+      expect(find.text('Set 6'), findsOneWidget);
+      expect(find.text('Set 7'), findsNothing);
+      expect(find.text('+2 more'), findsOneWidget);
+    });
+  });
+
+  group('ExerciseHistoryList', () {
+    testWidgets('compact rows naming the workout, tap and See all',
+        (tester) async {
+      ExerciseLog? tapped;
+      var seeAll = false;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ExerciseHistoryList(
+              logs: recentLogs(_logs, WorkoutFilter.all).skip(1).toList(),
+              showWorkout: true,
+              workoutsById: _workouts,
+              onTapLog: (l) => tapped = l,
+              onSeeAll: () => seeAll = true,
+              now: DateTime(2026, 5, 5),
+            ),
+          ),
+        ),
+      ));
+      expect(find.text('History'), findsOneWidget);
+      expect(find.text('01/04'), findsOneWidget);
+      expect(find.text('Rehab'), findsOneWidget, reason: 'deleted workout');
+      expect(find.text('10×20, 8×22.5 kg'), findsOneWidget);
+      expect(find.text('No workout'), findsOneWidget);
+      await tester.tap(find.text('01/03'));
+      expect(tapped?.id, 'p1');
+      await tester.tap(find.text('See all in Progress'));
+      expect(seeAll, isTrue);
     });
   });
 }

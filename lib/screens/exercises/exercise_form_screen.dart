@@ -236,7 +236,7 @@ class _ExerciseFormScreenState extends State<ExerciseFormScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Sets',
+                const Text('Starting sets',
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 TextButton.icon(
@@ -256,6 +256,13 @@ class _ExerciseFormScreenState extends State<ExerciseFormScreen> {
                 ),
               ],
             ),
+            Text(
+              'Pre-fills a log the first time you do this exercise in a '
+              'workout. After that, logs start from your last session there.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 4),
             ..._sets.asMap().entries.map((entry) {
               final idx = entry.key;
               final set = entry.value;

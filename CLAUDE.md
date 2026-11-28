@@ -158,7 +158,7 @@ instead, since screenshotting a mirror window is lossy.
 ## Testing
 
 ```bash
-flutter test                         # everything: 98 tests, ~2 s, no device needed
+flutter test                         # everything: 104 tests, ~2 s, no device needed
 flutter test test/repositories_test.dart
 ```
 
@@ -171,7 +171,7 @@ flutter test test/repositories_test.dart
 | `test/repositories_test.dart` | every repository against a real in-memory SQLite DB; exercise alternatives (symmetry, non-transitivity, cascades); v3→v5 and v4→v5 upgrades of a real DB file; workout reorder; log workout tags survive update and workout delete |
 | `test/sample_data_test.dart` | sample data loads, is consistent and contains its edge cases |
 | `test/progress_line_chart_test.dart` | chart widget renders 1–2 series and toggles |
-| `test/exercise_stats_test.dart` | per-workout stats: `WorkoutFilter`, filter options, stats, starting sets, set formatting; `ExerciseStatsCard` widget |
+| `test/exercise_stats_test.dart` | per-workout stats: `WorkoutFilter`, filter options, stats, starting sets, set formatting, `recentLogs`, `relativeDay`; `LastSessionCard` and `ExerciseHistoryList` widgets |
 | `test/plan_schedule_test.dart` | `planScheduleByDay` grouping, rest days, deleted workouts |
 | `test/bottom_action_bar_test.dart` | Save bar stays above 0 / gesture / 3-button nav bar heights |
 | `test/workout_detail_screen_test.dart` | reopening an exercise from a workout shows edits made to it (no stale copy) |
@@ -219,7 +219,8 @@ lib/
   widgets/                  ← SetRowWidget, LinkRowWidget, DatePickerField, ProgressLineChart, ChartFilterBar,
                                AxisScale (pure y-axis scaling used by ProgressLineChart),
                                BottomActionBar (Save button pinned above the system nav bar),
-                               ExerciseStatsCard (per-workout stats on the exercise screen)
+                               LastSessionCard + ExerciseHistoryList (top of the exercise screen),
+                               ExerciseLogEditSheet (edit/delete one log; progress screen + exercise history)
 test/                       ← unit + widget tests (see Testing); helpers/test_db.dart = in-memory DB
 ```
 
@@ -419,20 +420,29 @@ Commit locally; the user pushes. Don't push unless asked.
 ## Feature Overview
 
 ### Exercises tab
-- List of all exercises; tap to open `ExerciseDetailScreen` (stats card, aliases, notes, links, set template, alternatives; Log FAB).
+- List of all exercises; tap to open `ExerciseDetailScreen`: last session card, history, then notes, links,
+  alternatives, aliases; Log FAB. The set template is **not** shown there (see *Last session first* below).
+- **Last session first** (design: [Claude Doc](https://claude.ai/artifact/95xuuniMkGaQMey533CK4E), mockup:
+  [canvas](https://claude.ai/artifact/2uwRkFc8kCanwwQjYe7bCP)). The screen leads with what was actually lifted:
+  - `LastSessionCard`: "LAST TIME · IN PUSH" (or "· ALL WORKOUTS", naming the workout), date + "4 days ago",
+    one large row per set (`8 × 60 kg`, bodyweight `12 reps`, >6 sets collapse to "+N more"), then
+    "Best … · N times logged". Empty states (outlined card): "No logs in Upper yet" + the last session
+    elsewhere, or "Not logged yet" + the starting sets.
+  - `ExerciseHistoryList`: the 4 sessions before it (`formatSets`, newest first; workout name per row in the
+    all-workouts view), then *See all in Progress →* (pre-filtered on the workout).
+  - Tapping the card or a history row opens the log in `ExerciseLogEditSheet`.
+  - The set template survives as **Starting sets** in `ExerciseFormScreen`: it pre-fills a log the first time
+    the exercise is done in a workout, and still travels in plan exports and text backups.
 - **Per-workout stats** (design: `claude-context/2026-11-03-per-workout-exercise-stats-design.md`). Each log
   remembers its workout. `ExerciseDetailScreen` takes an optional `workout` (passed by `WorkoutDetailScreen`
   and carried on to alternatives):
-  - **Stats card** (`ExerciseStatsCard`) at the top: "IN PUSH" (that workout only) or "ALL WORKOUTS"
-    (names the workout each value came from). Last log + sets, best set (most reps for bodyweight),
-    times logged, *See progress →* (opens the progress screen pre-filtered on that workout). First time
-    in a workout: "No logs in X yet" plus a hint from the last log elsewhere.
+  - **Last session card + history** (above) cover only that workout, or all workouts from the Exercises tab.
   - **Log sheet**: Workout dropdown (context workout pre-selected; "No workout" from the Exercises tab).
     Sets start from the last log in the selected workout, else the set template; changing the workout
     refills them until the user edits a set. Saving stores the workout id and current name.
   - Stats follow the **workout, not the plan**; a reordered workout keeps one line (make a new workout to
     start fresh).
-- FAB opens `ExerciseFormScreen` (create/edit name, aliases, notes, links, set template).
+- FAB opens `ExerciseFormScreen` (create/edit name, aliases, notes, links, starting sets).
 - From `ExerciseDetailScreen`, the Log FAB opens a log sheet to record a session.
 - **Alternatives** (bottom of `ExerciseDetailScreen`): exercises to swap in when equipment is busy. Tap one
   to open its detail; swipe left to remove (Undo snackbar, cleared when leaving the screen); Add/Edit opens
@@ -492,6 +502,12 @@ File-based data exchange via `ShareService` (`lib/services/share_service.dart`):
 - **Import workout plan**: picks a `.json` file, deduplicates exercises by name (case-insensitive), always creates new Workout and WorkoutPlan objects with fresh UUIDs.
 
 ## Recent Changes
+
+- **Exercise screen: last session first.** The big *Current Template* block is gone; a `LastSessionCard`
+  (last session, set by set, large type) and `ExerciseHistoryList` (4 earlier sessions) replace the old
+  `ExerciseStatsCard`. Sessions open in the edit sheet, now the shared `ExerciseLogEditSheet`
+  (`lib/widgets/`, moved out of the progress screen). The template is renamed *Starting sets* in the form.
+  No schema change.
 
 - **Stale exercise after edit (fix)**: `WorkoutDetailScreen` loaded its exercises once and passed that
   copy to `ExerciseDetailScreen`, so an edit vanished when the exercise was reopened from the same
